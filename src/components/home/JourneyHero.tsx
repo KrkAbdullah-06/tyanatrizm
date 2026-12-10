@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion, useMotionValueEvent, useScroll, useTransform, type MotionValue } from "framer-motion";
 import type { JourneyInput } from "@/components/3d/JourneyScene";
 import { site, whatsappHref } from "@/lib/site";
+import { smoothScrollTo } from "@/components/layout/SmoothScroll";
 
 const JourneyScene = dynamic(() => import("@/components/3d/JourneyScene").then((m) => m.JourneyScene), {
   ssr: false,
@@ -60,8 +61,7 @@ export function JourneyHero() {
   const scrollToStop = (at: number) => {
     const el = section.current;
     if (!el) return;
-    const top = el.offsetTop + at * (el.offsetHeight - window.innerHeight);
-    window.scrollTo({ top, behavior: "smooth" });
+    smoothScrollTo(el.offsetTop + at * (el.offsetHeight - window.innerHeight));
   };
 
   return (

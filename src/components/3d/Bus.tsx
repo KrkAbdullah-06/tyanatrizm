@@ -4,133 +4,180 @@ import { forwardRef, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { RoundedBox } from "@react-three/drei";
 import * as THREE from "three";
-
-// Yan yüzdeki "TYANA" yazısı — font indirmeden, canvas ile çizilir
-function useSideTexture() {
-  return useMemo(() => {
-    const c = document.createElement("canvas");
-    c.width = 1024;
-    c.height = 256;
-    const g = c.getContext("2d")!;
-    g.clearRect(0, 0, c.width, c.height);
-    g.fillStyle = "#e10600";
-    g.font = "900 150px Arial, sans-serif";
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillText("TYANA", 512, 118);
-    g.fillStyle = "#1a1715";
-    g.font = "700 46px Arial, sans-serif";
-    g.fillText("TURİZM · SEYAHAT", 512, 214);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    return t;
-  }, []);
-}
+import { busSideTexture, busSignTexture } from "./textures";
 
 type BusProps = {
-  /** tekerleklerin ne kadar döneceği (her karede) — dışarıdan hızla beslenir */
+  /** her karede tekerleğin dönüş hızı — dışarıdan (kaydırma hızı) beslenir */
   speedRef: React.RefObject<number>;
 };
 
-/** Düşük poligonlu tur otobüsü (beyaz gövde, kırmızı şerit, Tyana yazısı). Boyu ~4.6 birim. */
+const L = 5; // boy (z ekseni = ön)
+const W = 1.4;
+const WHEEL_R = 0.4;
+const AXLES = [1.55, -1.25, -1.95];
+
+/** Turizm otobüsü: parlak beyaz boya (clearcoat), yansıyan camlar, kırmızı Tyana grafiği. */
 export const Bus = forwardRef<THREE.Group, BusProps>(function Bus({ speedRef }, ref) {
   const wheels = useRef<THREE.Group[]>([]);
   const body = useRef<THREE.Group>(null);
-  const tex = useSideTexture();
+
+  const m = useMemo(() => {
+    const side = busSideTexture();
+    const sign = busSignTexture();
+    return {
+      paint: new THREE.MeshPhysicalMaterial({ color: "#f7f7f5", roughness: 0.28, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.12 }),
+      red: new THREE.MeshPhysicalMaterial({ color: "#d40500", roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.1 }),
+      glass: new THREE.MeshPhysicalMaterial({ color: "#0f1820", roughness: 0.04, metalness: 0.9, clearcoat: 1 }),
+      dark: new THREE.MeshStandardMaterial({ color: "#16181b", roughness: 0.7 }),
+      trim: new THREE.MeshStandardMaterial({ color: "#2c2f33", roughness: 0.5, metalness: 0.3 }),
+      chrome: new THREE.MeshStandardMaterial({ color: "#d9dde2", roughness: 0.18, metalness: 1 }),
+      tire: new THREE.MeshStandardMaterial({ color: "#121212", roughness: 0.95 }),
+      head: new THREE.MeshStandardMaterial({ color: "#fffbe8", emissive: "#fff2c0", emissiveIntensity: 2.2 }),
+      tail: new THREE.MeshStandardMaterial({ color: "#ff2010", emissive: "#ff1a0a", emissiveIntensity: 1.4 }),
+      side: new THREE.MeshStandardMaterial({ map: side, transparent: true, roughness: 0.3 }),
+      sign: new THREE.MeshStandardMaterial({ map: sign, emissive: "#ffffff", emissiveMap: sign, emissiveIntensity: 1.1 }),
+    };
+  }, []);
 
   useFrame((state, dt) => {
     const speed = speedRef.current ?? 0;
-    wheels.current.forEach((w) => w && (w.rotation.x -= speed * dt * 9 + dt * 0.4));
-    // motor titreşimi + hızlanınca hafif yalpalama
+    const spin = speed * dt * 10 + dt * 0.35;
+    for (const w of wheels.current) if (w) w.rotation.x -= spin;
     if (body.current) {
+      // süspansiyon: rölanti titreşimi + hızda hafif yalpalama
       const t = state.clock.elapsedTime;
-      body.current.position.y = 0.62 + Math.sin(t * 22) * 0.006 + Math.sin(t * 3.1) * 0.012 * Math.min(1, speed * 3);
-      body.current.rotation.z = Math.sin(t * 2.3) * 0.01 * Math.min(1, speed * 3);
+      const s = Math.min(1, speed * 3);
+      body.current.position.y = Math.sin(t * 24) * 0.004 + Math.sin(t * 2.7) * 0.02 * s;
+      body.current.rotation.z = Math.sin(t * 1.9) * 0.012 * s;
+      body.current.rotation.x = -Math.min(0.02, speed * 0.02);
     }
   });
 
-  const wheelPositions: [number, number, number][] = [
-    [0.66, 0.36, 1.45],
-    [-0.66, 0.36, 1.45],
-    [0.66, 0.36, -1.35],
-    [-0.66, 0.36, -1.35],
-  ];
+  const pillars = useMemo(() => {
+    const out: number[] = [];
+    for (let z = -L / 2 + 0.55; z < L / 2 - 0.9; z += 0.62) out.push(z);
+    return out;
+  }, []);
 
   return (
     <group ref={ref}>
-      {/* gövde (z ekseni = ön) */}
-      <group ref={body} position={[0, 0.62, 0]}>
-        <RoundedBox args={[1.32, 1.5, 4.6]} radius={0.16} smoothness={3} position={[0, 0.55, 0]} castShadow>
-          <meshStandardMaterial color="#fbfbfa" roughness={0.35} metalness={0.1} />
-        </RoundedBox>
-        {/* kırmızı alt şerit */}
-        <mesh position={[0, 0.02, 0]}>
-          <boxGeometry args={[1.335, 0.26, 4.5]} />
-          <meshStandardMaterial color="#e10600" roughness={0.4} />
+      <group ref={body}>
+        {/* ana gövde */}
+        <RoundedBox args={[W, 1.55, L]} radius={0.18} smoothness={4} position={[0, 1.33, 0]} castShadow receiveShadow material={m.paint} />
+        {/* alt etek */}
+        <mesh position={[0, 0.6, 0]} material={m.dark}>
+          <boxGeometry args={[W - 0.02, 0.18, L - 0.2]} />
         </mesh>
-        {/* yan camlar */}
-        <mesh position={[0, 0.88, -0.15]}>
-          <boxGeometry args={[1.34, 0.52, 3.8]} />
-          <meshStandardMaterial color="#1d2a36" roughness={0.1} metalness={0.6} />
+        {/* kırmızı alt şerit + arkada çapraz vurgu */}
+        <mesh position={[0, 0.82, 0]} material={m.red}>
+          <boxGeometry args={[W + 0.012, 0.22, L - 0.16]} />
         </mesh>
-        {/* ön cam */}
-        <mesh position={[0, 0.72, 2.27]} rotation={[-0.12, 0, 0]}>
-          <boxGeometry args={[1.18, 0.95, 0.08]} />
-          <meshStandardMaterial color="#20303d" roughness={0.05} metalness={0.7} />
+        {[1, -1].map((s) => (
+          <mesh key={s} position={[s * (W / 2 + 0.004), 1.15, -1.55]} rotation={[0.9, 0, 0]} material={m.red}>
+            <boxGeometry args={[0.01, 0.16, 1.1]} />
+          </mesh>
+        ))}
+
+        {/* yan cam bandı + dikmeler */}
+        <mesh position={[0, 1.62, -0.25]} material={m.glass}>
+          <boxGeometry args={[W + 0.01, 0.62, L - 1.1]} />
         </mesh>
+        {pillars.map((z) =>
+          [1, -1].map((s) => (
+            <mesh key={`${z}${s}`} position={[s * (W / 2 + 0.008), 1.62, z]} material={m.paint}>
+              <boxGeometry args={[0.012, 0.64, 0.07]} />
+            </mesh>
+          )),
+        )}
+
+        {/* ön cam (hafif eğimli) ve arka cam */}
+        <mesh position={[0, 1.45, L / 2 + 0.005]} rotation={[-0.08, 0, 0]} material={m.glass}>
+          <boxGeometry args={[W - 0.12, 1.05, 0.03]} />
+        </mesh>
+        <mesh position={[0, 1.7, -L / 2 - 0.005]} material={m.glass}>
+          <boxGeometry args={[W - 0.3, 0.45, 0.03]} />
+        </mesh>
+        {/* ön tabela */}
+        <mesh position={[0, 2.02, L / 2 + 0.012]} material={m.sign}>
+          <planeGeometry args={[W - 0.3, 0.16]} />
+        </mesh>
+
         {/* yan yazılar */}
-        <mesh position={[0.672, 0.28, -0.1]} rotation={[0, Math.PI / 2, 0]}>
-          <planeGeometry args={[2.6, 0.65]} />
-          <meshStandardMaterial map={tex} transparent />
+        <mesh position={[W / 2 + 0.012, 1.1, -0.2]} rotation={[0, Math.PI / 2, 0]} material={m.side}>
+          <planeGeometry args={[2.8, 0.7]} />
         </mesh>
-        <mesh position={[-0.672, 0.28, -0.1]} rotation={[0, -Math.PI / 2, 0]}>
-          <planeGeometry args={[2.6, 0.65]} />
-          <meshStandardMaterial map={tex} transparent />
+        <mesh position={[-W / 2 - 0.012, 1.1, -0.2]} rotation={[0, -Math.PI / 2, 0]} material={m.side}>
+          <planeGeometry args={[2.8, 0.7]} />
         </mesh>
-        {/* farlar */}
-        {[0.42, -0.42].map((x) => (
-          <mesh key={x} position={[x, 0.02, 2.31]}>
-            <boxGeometry args={[0.26, 0.12, 0.04]} />
-            <meshStandardMaterial color="#fff6d8" emissive="#ffe9a8" emissiveIntensity={1.6} />
-          </mesh>
-        ))}
-        {/* stop lambaları */}
+
+        {/* ön: ızgara, farlar, tampon */}
+        <mesh position={[0, 0.86, L / 2 + 0.01]} material={m.trim}>
+          <boxGeometry args={[W - 0.5, 0.18, 0.03]} />
+        </mesh>
         {[0.5, -0.5].map((x) => (
-          <mesh key={x} position={[x, 0.1, -2.31]}>
-            <boxGeometry args={[0.18, 0.3, 0.04]} />
-            <meshStandardMaterial color="#ff2a1a" emissive="#ff2a1a" emissiveIntensity={0.9} />
+          <mesh key={x} position={[x, 0.86, L / 2 + 0.02]} material={m.head}>
+            <boxGeometry args={[0.28, 0.1, 0.03]} />
           </mesh>
         ))}
-        {/* dikiz aynaları */}
-        {[0.78, -0.78].map((x) => (
-          <mesh key={x} position={[x, 0.95, 2.15]}>
-            <boxGeometry args={[0.08, 0.28, 0.1]} />
-            <meshStandardMaterial color="#1a1715" />
+        <mesh position={[0, 0.62, L / 2 + 0.02]} material={m.trim}>
+          <boxGeometry args={[W + 0.02, 0.16, 0.08]} />
+        </mesh>
+        {/* arka: stop lambaları, tampon */}
+        {[0.55, -0.55].map((x) => (
+          <mesh key={x} position={[x, 1.0, -L / 2 - 0.01]} material={m.tail}>
+            <boxGeometry args={[0.14, 0.4, 0.03]} />
           </mesh>
         ))}
-        {/* çatıdaki klima kutusu */}
-        <RoundedBox args={[0.9, 0.16, 1.4]} radius={0.06} position={[0, 1.36, -0.6]}>
-          <meshStandardMaterial color="#e9e6e1" roughness={0.6} />
-        </RoundedBox>
+        <mesh position={[0, 0.62, -L / 2 - 0.02]} material={m.trim}>
+          <boxGeometry args={[W + 0.02, 0.16, 0.08]} />
+        </mesh>
+
+        {/* otobüs tipi "kulak" aynalar */}
+        {[1, -1].map((s) => (
+          <group key={s} position={[s * (W / 2 + 0.05), 1.9, L / 2 - 0.1]}>
+            <mesh position={[s * 0.12, 0, 0.12]} rotation={[0, 0, s * 0.5]} material={m.dark}>
+              <boxGeometry args={[0.3, 0.04, 0.04]} />
+            </mesh>
+            <mesh position={[s * 0.24, -0.25, 0.2]} material={m.dark}>
+              <boxGeometry args={[0.06, 0.34, 0.14]} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* çatı klima ünitesi */}
+        <RoundedBox args={[0.95, 0.16, 1.6]} radius={0.06} position={[0, 2.18, -0.4]} material={m.paint} castShadow />
+
+        {/* çamurluk kemerleri */}
+        {AXLES.map((z) =>
+          [1, -1].map((s) => (
+            <mesh key={`${z}${s}`} position={[s * (W / 2 - 0.02), WHEEL_R + 0.06, z]} rotation={[0, 0, Math.PI / 2]} material={m.dark}>
+              <cylinderGeometry args={[WHEEL_R + 0.07, WHEEL_R + 0.07, 0.08, 20, 1, false, 0, Math.PI]} />
+            </mesh>
+          )),
+        )}
       </group>
 
-      {wheelPositions.map((p, i) => (
+      {/* tekerlekler (gövdeden bağımsız, yalpalamaz) */}
+      {AXLES.flatMap((z) => [1, -1].map((s) => [s * (W / 2 - 0.12), z] as const)).map(([x, z], i) => (
         <group
           key={i}
-          position={p}
+          position={[x, WHEEL_R, z]}
           ref={(g) => {
             if (g) wheels.current[i] = g;
           }}
         >
-          <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
-            <cylinderGeometry args={[0.36, 0.36, 0.26, 18]} />
-            <meshStandardMaterial color="#141414" roughness={0.9} />
+          <mesh rotation={[0, 0, Math.PI / 2]} castShadow material={m.tire}>
+            <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.3, 24]} />
           </mesh>
-          <mesh rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.2, 0.2, 0.28, 10]} />
-            <meshStandardMaterial color="#b9b9b9" metalness={0.8} roughness={0.3} />
+          <mesh rotation={[0, 0, Math.PI / 2]} position={[x > 0 ? 0.04 : -0.04, 0, 0]} material={m.chrome}>
+            <cylinderGeometry args={[WHEEL_R * 0.6, WHEEL_R * 0.6, 0.26, 16]} />
           </mesh>
+          {/* jant kolları — dönüş görünsün */}
+          {[0, 1, 2].map((k) => (
+            <mesh key={k} position={[x > 0 ? 0.17 : -0.17, 0, 0]} rotation={[(k * Math.PI) / 3, 0, 0]} material={m.trim}>
+              <boxGeometry args={[0.02, WHEEL_R * 1.1, 0.06]} />
+            </mesh>
+          ))}
         </group>
       ))}
     </group>

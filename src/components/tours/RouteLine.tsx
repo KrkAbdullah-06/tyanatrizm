@@ -15,7 +15,8 @@ export function RouteLine({ stops }: { stops: string[] }) {
       <div ref={ref} className="mx-auto max-w-7xl px-5 py-10 sm:px-8">
         <p className="text-xs font-semibold uppercase tracking-[0.25em] text-ink-400">Rota</p>
         <div className="mt-6 overflow-x-auto pb-2">
-          <div className="relative min-w-[640px] px-3">
+          {/* her durağa en az ~96px — dar ekranda yazılar çakışmasın, yana kaydırılabilir */}
+          <div className="relative px-3" style={{ minWidth: `max(100%, ${stops.length * 96}px)` }}>
             <div className="absolute left-3 right-3 top-[18px] h-1 rounded-full bg-sand-200" />
             <motion.div style={{ width: fill }} className="absolute left-3 top-[18px] h-1 max-w-[calc(100%-1.5rem)] rounded-full bg-brand-600" />
             <div className="absolute left-3 right-3 top-0">
@@ -27,7 +28,7 @@ export function RouteLine({ stops }: { stops: string[] }) {
               {stops.map((s) => (
                 <li key={s} className="flex w-0 flex-1 flex-col items-center text-center first:items-start first:text-left last:items-end last:text-right">
                   <span className="-mt-[22px] h-3 w-3 rounded-full border-2 border-brand-600 bg-white" />
-                  <span className="mt-3 px-1 text-xs font-semibold text-ink-800 sm:text-sm">{s}</span>
+                  <span className="mt-3 px-1 text-xs font-semibold leading-snug text-ink-800 sm:text-sm">{s}</span>
                 </li>
               ))}
             </ol>

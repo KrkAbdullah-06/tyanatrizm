@@ -3,9 +3,10 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { asphaltTexture, balloonTexture, groundDetailTexture, waterNormalTexture } from "./textures";
 
 // ---------------------------------------------------------------------------
-// Yol: Niğde (su kemerleri) → Kapadokya (balonlar) → Erciyes (karlı dağ) → deniz
+// Yol: Niğde (Tyana su kemerleri) → Kapadokya (balonlar) → Erciyes (karlı dağ) → deniz
 // ---------------------------------------------------------------------------
 export const ROAD = new THREE.CatmullRomCurve3(
   [
@@ -24,20 +25,38 @@ export const ROAD = new THREE.CatmullRomCurve3(
   0.4,
 );
 
-const ROAD_SAMPLES = ROAD.getSpacedPoints(260);
 const SEA_X = 14; // x bu değerden büyük ve z < SEA_Z ise deniz
 const SEA_Z = -138;
 
-function distToRoad(x: number, z: number) {
+// Yola uzaklık sorgusu çok kez yapılır: yol noktalarını z'ye göre kovalara ayırıp sadece yakındakilere bakıyoruz
+const ROAD_PTS = ROAD.getSpacedPoints(220);
+const BUCKET = 8;
+const buckets = new Map<number, THREE.Vector3[]>();
+for (const p of ROAD_PTS) {
+  const k = Math.floor(p.z / BUCKET);
+  if (!buckets.has(k)) buckets.set(k, []);
+  buckets.get(k)!.push(p);
+}
+const zKeys = [...buckets.keys()];
+const zMin = Math.min(...zKeys);
+const zMax = Math.max(...zKeys);
+
+export function distToRoad(x: number, z: number) {
+  let k = Math.floor(z / BUCKET);
+  // yolun bittiği yerlerin ötesinde en yakın kovaya kıstır
+  k = Math.max(zMin, Math.min(zMax, k));
   let best = Infinity;
-  for (const p of ROAD_SAMPLES) {
-    const d = (p.x - x) ** 2 + (p.z - z) ** 2;
-    if (d < best) best = d;
+  for (let dk = -3; dk <= 3; dk++) {
+    const arr = buckets.get(k + dk);
+    if (!arr) continue;
+    for (const p of arr) {
+      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < best) best = d;
+    }
   }
   return Math.sqrt(best);
 }
 
-// deterministik rastgele — her yüklemede aynı sahne
 function rng(seed: number) {
   let s = seed;
   return () => {
@@ -51,218 +70,286 @@ function smooth(e0: number, e1: number, x: number) {
   return t * t * (3 - 2 * t);
 }
 
-function hillHeight(x: number, z: number) {
+function hills(x: number, z: number) {
   return (
-    Math.sin(x * 0.07) * Math.cos(z * 0.05) * 2.6 +
-    Math.sin(x * 0.17 + z * 0.11) * 1.1 +
-    Math.cos(z * 0.21 - x * 0.05) * 0.6
+    Math.sin(x * 0.06) * Math.cos(z * 0.045) * 3 +
+    Math.sin(x * 0.15 + z * 0.1) * 1.2 +
+    Math.cos(z * 0.2 - x * 0.05) * 0.6 +
+    Math.sin(x * 0.4 + z * 0.37) * 0.18
   );
 }
 
+const isSea = (x: number, z: number) => x > SEA_X && z < SEA_Z;
+
 export function groundHeight(x: number, z: number) {
+  if (isSea(x, z)) return -1.2;
   const d = distToRoad(x, z);
-  const flat = smooth(5, 20, d);
-  const seaFade = x > SEA_X && z < SEA_Z ? 0 : 1;
-  return hillHeight(x, z) * flat * seaFade + flat * 0.6 * seaFade - (seaFade ? 0 : 0.8);
+  const flat = smooth(4.5, 22, d);
+  // kıyıya yaklaşınca alçal
+  const coast = x > SEA_X - 10 && z < SEA_Z + 10 ? smooth(SEA_X, SEA_X - 10, x) * smooth(SEA_Z, SEA_Z + 10, z) : 1;
+  return (hills(x, z) * flat + flat * 0.8) * Math.max(coast, 0.15) - 0.02;
 }
 
 // ---------------------------------------------------------------------------
-function Ground() {
+function Ground({ lite }: { lite: boolean }) {
+  const detail = useMemo(() => groundDetailTexture(), []);
   const geo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(240, 280, 120, 140);
+    const g = new THREE.PlaneGeometry(260, 300, lite ? 90 : 150, lite ? 104 : 172);
     g.rotateX(-Math.PI / 2);
-    g.translate(0, 0, -80);
+    g.translate(0, 0, -85);
     const pos = g.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     const c = new THREE.Color();
-    const green = new THREE.Color("#7fa65a");
-    const dark = new THREE.Color("#5b8543");
-    const tuff = new THREE.Color("#d9b48a"); // Kapadokya tüf rengi
-    const sand = new THREE.Color("#e8d3a8");
-    const snow = new THREE.Color("#f4f6f8");
+    const grassA = new THREE.Color("#7da653");
+    const grassB = new THREE.Color("#4f7a37");
+    const dry = new THREE.Color("#b5a46a");
+    const tuff = new THREE.Color("#dcbb93");
+    const sand = new THREE.Color("#e6d3a6");
+    const snow = new THREE.Color("#f3f5f7");
+    const shoulder = new THREE.Color("#a39478");
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
       const h = groundHeight(x, z);
       pos.setY(i, h);
-      const kapadokya = smooth(-28, -40, z) * (1 - smooth(-78, -92, z));
-      const erciyes = smooth(-96, -110, z) * (1 - smooth(-170, -180, z)) * (x < 0 ? 1 : 0.3);
-      c.copy(green).lerp(dark, Math.max(0, Math.min(1, (h + 1) / 4)));
+      const patch = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.cos(z * 0.09) * 2) * Math.cos(z * 0.07 - x * 0.03);
+      c.copy(grassA).lerp(grassB, patch * 0.7).lerp(dry, smooth(1.5, 4, h) * 0.45);
+      const kapadokya = smooth(-26, -40, z) * (1 - smooth(-80, -94, z));
       c.lerp(tuff, kapadokya * 0.85);
-      if (x > SEA_X - 4 && z < SEA_Z + 6) c.lerp(sand, 0.8);
-      c.lerp(snow, erciyes * smooth(1.2, 3, h) * 0.7);
+      const erciyes = smooth(-100, -116, z) * (1 - smooth(-172, -182, z)) * smooth(0, -20, x);
+      c.lerp(snow, erciyes * smooth(1.8, 3.6, h) * 0.8);
+      if (x > SEA_X - 8 && z < SEA_Z + 8) c.lerp(sand, 0.85);
+      const d = distToRoad(x, z);
+      c.lerp(shoulder, (1 - smooth(2.6, 4.2, d)) * 0.8);
       colors.set([c.r, c.g, c.b], i * 3);
     }
     g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    g.computeVertexNormals();
+    return g;
+  }, [lite]);
+
+  return (
+    <mesh geometry={geo} receiveShadow>
+      <meshStandardMaterial vertexColors map={detail} roughness={1} />
+    </mesh>
+  );
+}
+
+function Road() {
+  const tex = useMemo(() => asphaltTexture(), []);
+  const geo = useMemo(() => {
+    const N = 500;
+    const pts = ROAD.getSpacedPoints(N);
+    const len = ROAD.getLength();
+    const w = 2.3;
+    const verts: number[] = [];
+    const uvs: number[] = [];
+    const idx: number[] = [];
+    for (let i = 0; i <= N; i++) {
+      const p = pts[i];
+      const t = ROAD.getTangentAt(i / N);
+      const n = new THREE.Vector3(t.z, 0, -t.x).normalize();
+      verts.push(p.x + n.x * w, 0.04, p.z + n.z * w, p.x - n.x * w, 0.04, p.z - n.z * w);
+      const v = ((i / N) * len) / 9; // doku her 9 birimde bir tekrar
+      uvs.push(0, v, 1, v);
+      if (i < N) {
+        const a = i * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx);
     g.computeVertexNormals();
     return g;
   }, []);
 
   return (
     <mesh geometry={geo} receiveShadow>
-      <meshStandardMaterial vertexColors roughness={0.95} flatShading />
+      <meshStandardMaterial map={tex} roughness={0.9} side={THREE.DoubleSide} />
     </mesh>
   );
 }
 
-function Road() {
-  const { road, dashes } = useMemo(() => {
-    const N = 400;
-    const pts = ROAD.getSpacedPoints(N);
-    const w = 2.1;
-    const verts: number[] = [];
-    const idx: number[] = [];
-    const dashes: { p: THREE.Vector3; a: number }[] = [];
-    for (let i = 0; i <= N; i++) {
-      const p = pts[i];
-      const t = ROAD.getTangentAt(i / N);
-      const n = new THREE.Vector3(t.z, 0, -t.x).normalize();
-      verts.push(p.x + n.x * w, 0.05, p.z + n.z * w, p.x - n.x * w, 0.05, p.z - n.z * w);
-      if (i < N) {
-        const a = i * 2;
-        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-      }
-      if (i % 4 === 0) dashes.push({ p, a: Math.atan2(t.x, t.z) });
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return { road: g, dashes };
-  }, []);
+// Tyana (Kemerhisar) Roma su kemerleri — logodaki kemerler. Taş görünümü için hafif renk farklı bloklar.
+function Aqueduct() {
+  const spans = 10;
+  const gap = 3.2;
+  const stone = useMemo(() => new THREE.MeshStandardMaterial({ color: "#c7a27c", roughness: 0.95 }), []);
+  const stoneDark = useMemo(() => new THREE.MeshStandardMaterial({ color: "#b08b67", roughness: 0.95 }), []);
+  return (
+    <group position={[-15, 0, 20]} rotation={[0, 0.22, 0]}>
+      {Array.from({ length: spans + 1 }).map((_, i) => {
+        const ruined = i === 7 || i === 8; // bir kısmı yıkık — gerçek kemerler gibi
+        return (
+          <group key={`p${i}`} position={[0, 0, -i * gap]}>
+            <mesh position={[0, ruined ? 0.4 : 1.2, 0]} castShadow receiveShadow material={i % 2 ? stone : stoneDark}>
+              <boxGeometry args={[1.35, ruined ? 5.2 : 6.8, 1]} />
+            </mesh>
+            <mesh position={[0, -1.6, 0]} material={stoneDark}>
+              <boxGeometry args={[1.7, 1.2, 1.4]} />
+            </mesh>
+          </group>
+        );
+      })}
+      {Array.from({ length: spans }).map((_, i) =>
+        i === 7 ? null : (
+          <mesh key={`a${i}`} position={[0, 4.55, -i * gap - gap / 2]} rotation={[0, Math.PI / 2, 0]} castShadow material={stone}>
+            <torusGeometry args={[1.12, 0.48, 8, 18, Math.PI]} />
+          </mesh>
+        ),
+      )}
+      <mesh position={[0, 6.05, -(6 * gap) / 2 + 0.4]} castShadow material={stoneDark}>
+        <boxGeometry args={[1.55, 0.95, 6 * gap + 1.2]} />
+      </mesh>
+      <mesh position={[0, 6.05, -(8.5 * gap) - 0.2]} castShadow material={stoneDark}>
+        <boxGeometry args={[1.55, 0.95, gap * 3 - 0.4]} />
+      </mesh>
+    </group>
+  );
+}
 
-  const dashRef = useRef<THREE.InstancedMesh>(null);
+// Peri bacası: tabanı geniş, yukarı incelen yumuşak profil + koyu bazalt şapka
+const chimneyGeo = (() => {
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const r = 1.35 * Math.pow(1 - t, 0.75) + 0.28 + Math.sin(t * 9) * 0.04;
+    pts.push(new THREE.Vector2(r, t * 1));
+  }
+  const g = new THREE.LatheGeometry(pts, 18);
+  return g;
+})();
+const capGeo = new THREE.SphereGeometry(0.62, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+
+function FairyChimneys({ lite }: { lite: boolean }) {
+  const body = useRef<THREE.InstancedMesh>(null);
+  const caps = useRef<THREE.InstancedMesh>(null);
+  const items = useMemo(() => {
+    const r = rng(7);
+    const out: { x: number; z: number; h: number; s: number; y: number }[] = [];
+    const n = lite ? 26 : 44;
+    let guard = 0;
+    while (out.length < n && guard++ < 3000) {
+      const z = -32 - r() * 58;
+      const x = (r() - 0.5) * 80;
+      if (distToRoad(x, z) < 7) continue;
+      // bazıları kümeler halinde
+      const k = 1 + Math.floor(r() * 3);
+      for (let j = 0; j < k && out.length < n; j++) {
+        const xx = x + (r() - 0.5) * 4;
+        const zz = z + (r() - 0.5) * 4;
+        if (distToRoad(xx, zz) < 6.5) continue;
+        out.push({ x: xx, z: zz, h: 3.5 + r() * 6, s: 0.7 + r() * 0.7, y: groundHeight(xx, zz) });
+      }
+    }
+    return out;
+  }, [lite]);
+
   useLayoutEffect(() => {
-    const m = new THREE.Object3D();
-    dashes.forEach((d, i) => {
-      m.position.set(d.p.x, 0.07, d.p.z);
-      m.rotation.set(0, d.a, 0);
-      m.updateMatrix();
-      dashRef.current!.setMatrixAt(i, m.matrix);
+    const o = new THREE.Object3D();
+    const col = new THREE.Color();
+    items.forEach((c, i) => {
+      o.position.set(c.x, c.y - 0.3, c.z);
+      o.scale.set(c.s, c.h, c.s);
+      o.rotation.set(0, i, 0);
+      o.updateMatrix();
+      body.current!.setMatrixAt(i, o.matrix);
+      body.current!.setColorAt(i, col.setHSL(0.08 + (i % 5) * 0.006, 0.42, 0.66 + (i % 3) * 0.04));
+      o.position.set(c.x, c.y - 0.3 + c.h - 0.05, c.z);
+      o.scale.set(c.s * 0.95, c.s * 0.9, c.s * 0.95);
+      o.updateMatrix();
+      caps.current!.setMatrixAt(i, o.matrix);
     });
-    dashRef.current!.instanceMatrix.needsUpdate = true;
-  }, [dashes]);
+    body.current!.instanceMatrix.needsUpdate = true;
+    caps.current!.instanceMatrix.needsUpdate = true;
+    if (body.current!.instanceColor) body.current!.instanceColor.needsUpdate = true;
+  }, [items]);
 
   return (
     <group>
-      <mesh geometry={road} receiveShadow>
-        <meshStandardMaterial color="#3a3a3f" roughness={0.85} side={THREE.DoubleSide} />
-      </mesh>
-      <instancedMesh ref={dashRef} args={[undefined, undefined, dashes.length]}>
-        <boxGeometry args={[0.14, 0.02, 0.9]} />
-        <meshStandardMaterial color="#fff4d0" />
+      <instancedMesh ref={body} args={[chimneyGeo, undefined, items.length]} castShadow receiveShadow>
+        <meshStandardMaterial roughness={1} />
+      </instancedMesh>
+      <instancedMesh ref={caps} args={[capGeo, undefined, items.length]} castShadow>
+        <meshStandardMaterial color="#6e5644" roughness={1} />
       </instancedMesh>
     </group>
   );
 }
 
-// Tyana (Kemerhisar) Roma su kemerleri — logodaki kemerler
-function Aqueduct() {
-  const spans = 9;
-  const gap = 3.1;
-  const stone = "#c9a27a";
-  return (
-    <group position={[-14, 0, 18]} rotation={[0, 0.25, 0]}>
-      {Array.from({ length: spans + 1 }).map((_, i) => (
-        // ayaklar zeminin altına uzatıldı: tepeli arazide havada kalmasın
-        <mesh key={`p${i}`} position={[0, 1.3, -i * gap]} castShadow receiveShadow>
-          <boxGeometry args={[1.3, 7, 0.9]} />
-          <meshStandardMaterial color={stone} roughness={0.9} flatShading />
-        </mesh>
-      ))}
-      {Array.from({ length: spans }).map((_, i) => (
-        <mesh key={`a${i}`} position={[0, 4.6, -i * gap - gap / 2]} rotation={[0, Math.PI / 2, 0]} castShadow>
-          <torusGeometry args={[1.12, 0.42, 6, 14, Math.PI]} />
-          <meshStandardMaterial color={stone} roughness={0.9} flatShading />
-        </mesh>
-      ))}
-      <mesh position={[0, 6.15, -(spans * gap) / 2]} castShadow>
-        <boxGeometry args={[1.5, 0.9, spans * gap + 1]} />
-        <meshStandardMaterial color="#b98f66" roughness={0.9} flatShading />
-      </mesh>
-    </group>
-  );
-}
+// Balon gövdesi: armut profili
+const balloonGeo = (() => {
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24; // 0 alt, 1 tepe
+    const a = t * Math.PI;
+    const r = Math.sin(a) * (0.75 + 0.55 * t) * 1.55 + (1 - t) * 0.32;
+    pts.push(new THREE.Vector2(Math.max(r, 0.001), -1.6 + t * 3.8));
+  }
+  return new THREE.LatheGeometry(pts, 28);
+})();
 
-function FairyChimneys() {
-  const items = useMemo(() => {
-    const r = rng(7);
-    const out: { x: number; z: number; h: number; s: number }[] = [];
-    while (out.length < 26) {
-      const z = -34 - r() * 52;
-      const x = (r() - 0.5) * 70;
-      if (distToRoad(x, z) < 7) continue;
-      out.push({ x, z, h: 3 + r() * 5, s: 0.8 + r() * 0.9 });
-    }
-    return out;
-  }, []);
-  return (
-    <group>
-      {items.map((c, i) => {
-        const y = groundHeight(c.x, c.z);
-        return (
-          <group key={i} position={[c.x, y, c.z]} scale={c.s}>
-            <mesh position={[0, c.h / 2, 0]} castShadow receiveShadow>
-              <coneGeometry args={[1.25, c.h, 7]} />
-              <meshStandardMaterial color="#e2bf94" roughness={1} flatShading />
-            </mesh>
-            <mesh position={[0, c.h - 0.1, 0]} castShadow>
-              <coneGeometry args={[0.75, 0.9, 7]} />
-              <meshStandardMaterial color="#8a6a52" roughness={1} flatShading />
-            </mesh>
-          </group>
-        );
-      })}
-    </group>
-  );
-}
+const BALLOON_COLORS: [string, string][] = [
+  ["#e10600", "#ffd24a"],
+  ["#2f80ed", "#ffffff"],
+  ["#ff8a3d", "#7b2ff7"],
+  ["#27ae60", "#ffe08a"],
+  ["#eb5757", "#2d9cdb"],
+  ["#f2c94c", "#e10600"],
+  ["#9b51e0", "#f2f2f2"],
+  ["#00a6a6", "#ff8a3d"],
+];
 
-const BALLOON_COLORS = ["#e10600", "#ff8a3d", "#ffc94a", "#2f80ed", "#27ae60", "#9b51e0", "#f2994a", "#eb5757"];
-
-function Balloons() {
+function Balloons({ lite }: { lite: boolean }) {
   const group = useRef<THREE.Group>(null);
+  const mats = useMemo(
+    () => BALLOON_COLORS.map(([a, b]) => new THREE.MeshStandardMaterial({ map: balloonTexture(a, b), roughness: 0.6 })),
+    [],
+  );
+  const basket = useMemo(() => new THREE.MeshStandardMaterial({ color: "#7a5232", roughness: 1 }), []);
+  const rope = useMemo(() => new THREE.MeshBasicMaterial({ color: "#3a2a1c" }), []);
   const items = useMemo(() => {
     const r = rng(42);
-    return Array.from({ length: 16 }).map((_, i) => ({
-      x: (r() - 0.5) * 60,
-      z: -30 - r() * 60,
-      y: 9 + r() * 16,
-      s: 0.8 + r() * 0.8,
+    return Array.from({ length: lite ? 11 : 18 }).map((_, i) => ({
+      x: (r() - 0.5) * 70,
+      z: -26 - r() * 70,
+      y: 9 + r() * 20,
+      s: 0.75 + r() * 0.75,
       phase: r() * Math.PI * 2,
-      color: BALLOON_COLORS[i % BALLOON_COLORS.length],
-      stripe: BALLOON_COLORS[(i + 3) % BALLOON_COLORS.length],
+      mat: i % BALLOON_COLORS.length,
     }));
-  }, []);
+  }, [lite]);
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    group.current?.children.forEach((b, i) => {
+    const kids = group.current?.children;
+    if (!kids) return;
+    for (let i = 0; i < kids.length; i++) {
       const it = items[i];
-      b.position.y = it.y + Math.sin(t * 0.5 + it.phase) * 1.2;
-      b.position.x = it.x + Math.sin(t * 0.12 + it.phase) * 1.5;
-      b.rotation.y = t * 0.15 + it.phase;
-    });
+      const b = kids[i];
+      b.position.y = it.y + Math.sin(t * 0.45 + it.phase) * 1.3;
+      b.position.x = it.x + Math.sin(t * 0.1 + it.phase) * 2;
+      b.rotation.y = t * 0.08 + it.phase;
+    }
   });
 
   return (
     <group ref={group}>
       {items.map((b, i) => (
         <group key={i} position={[b.x, b.y, b.z]} scale={b.s}>
-          <mesh scale={[1, 1.18, 1]} castShadow>
-            <sphereGeometry args={[1.6, 16, 14]} />
-            <meshStandardMaterial color={b.color} roughness={0.55} flatShading />
-          </mesh>
-          <mesh position={[0, 0.2, 0]} scale={[1.01, 0.35, 1.01]}>
-            <sphereGeometry args={[1.6, 16, 6]} />
-            <meshStandardMaterial color={b.stripe} roughness={0.55} flatShading />
-          </mesh>
-          <mesh position={[0, -1.95, 0]}>
-            <coneGeometry args={[0.75, 0.9, 10, 1, true]} />
-            <meshStandardMaterial color={b.color} roughness={0.6} side={THREE.DoubleSide} />
-          </mesh>
-          <mesh position={[0, -2.75, 0]} castShadow>
-            <boxGeometry args={[0.55, 0.4, 0.55]} />
-            <meshStandardMaterial color="#7a5232" roughness={1} />
+          <mesh geometry={balloonGeo} material={mats[b.mat]} castShadow />
+          {[0, 1, 2, 3].map((k) => {
+            const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+            return (
+              <mesh key={k} position={[Math.cos(a) * 0.3, -2.05, Math.sin(a) * 0.3]} material={rope}>
+                <cylinderGeometry args={[0.012, 0.012, 0.9, 3]} />
+              </mesh>
+            );
+          })}
+          <mesh position={[0, -2.65, 0]} material={basket} castShadow>
+            <boxGeometry args={[0.6, 0.42, 0.6]} />
           </mesh>
         </group>
       ))}
@@ -270,155 +357,239 @@ function Balloons() {
   );
 }
 
-function Erciyes() {
+// Erciyes: gürültüyle bozulmuş koni, yükseklikle karlanan köşe renkleri
+function Erciyes({ lite }: { lite: boolean }) {
+  const geo = useMemo(() => {
+    const g = new THREE.ConeGeometry(40, 40, lite ? 48 : 80, lite ? 18 : 30, true);
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const rock = new THREE.Color("#7d7168");
+    const rock2 = new THREE.Color("#5f574f");
+    const snow = new THREE.Color("#f6f8fa");
+    const c = new THREE.Color();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const h = (v.y + 20) / 40; // 0 taban, 1 tepe
+      const ang = Math.atan2(v.z, v.x);
+      // sırtlar ve vadiler
+      const ridge = Math.sin(ang * 7 + h * 3) * 0.5 + Math.sin(ang * 13 - h * 5) * 0.25;
+      const push = 1 + ridge * 0.09 * (1 - h) + Math.sin(ang * 3) * 0.05;
+      v.x *= push;
+      v.z *= push;
+      v.y += Math.sin(ang * 5) * 1.2 * (1 - h);
+      if (h > 0.97) v.y -= 1.5; // tepe hafif kesik (krater)
+      pos.setXYZ(i, v.x, v.y, v.z);
+      const snowLine = 0.55 + ridge * 0.12;
+      c.copy(rock).lerp(rock2, Math.max(0, ridge));
+      c.lerp(snow, smooth(snowLine, snowLine + 0.08, h));
+      colors.set([c.r, c.g, c.b], i * 3);
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    g.computeVertexNormals();
+    return g;
+  }, [lite]);
+
   return (
-    // yolun ilerisinde, solda — otobüs yaklaşırken kadrajın içinde büyür
-    <group position={[-58, -1, -158]}>
-      <mesh position={[0, 16, 0]} castShadow receiveShadow>
-        <coneGeometry args={[34, 34, 9]} />
-        <meshStandardMaterial color="#8d8278" roughness={1} flatShading />
+    <group>
+      <mesh geometry={geo} position={[-62, 17, -162]} castShadow receiveShadow>
+        <meshStandardMaterial vertexColors roughness={0.95} />
       </mesh>
-      <mesh position={[0, 26.5, 0]}>
-        <coneGeometry args={[13.5, 13.2, 9]} />
-        <meshStandardMaterial color="#f7f9fb" roughness={0.7} flatShading />
-      </mesh>
-      <mesh position={[22, 7, 16]} castShadow>
-        <coneGeometry args={[16, 16, 8]} />
-        <meshStandardMaterial color="#978b80" roughness={1} flatShading />
-      </mesh>
-      <mesh position={[22, 12, 16]}>
-        <coneGeometry args={[6.2, 6.2, 8]} />
-        <meshStandardMaterial color="#f7f9fb" roughness={0.7} flatShading />
+      <mesh geometry={geo} position={[-34, 6, -136]} scale={[0.45, 0.42, 0.45]} rotation={[0, 1.3, 0]} castShadow receiveShadow>
+        <meshStandardMaterial vertexColors roughness={0.95} />
       </mesh>
     </group>
   );
 }
 
-function Trees() {
+const pineGeo = new THREE.ConeGeometry(1, 1, 8);
+const trunkGeo = new THREE.CylinderGeometry(0.12, 0.18, 1, 6);
+const leafyGeo = new THREE.IcosahedronGeometry(1, 2);
+
+function Trees({ lite }: { lite: boolean }) {
   const trunks = useRef<THREE.InstancedMesh>(null);
-  const crowns = useRef<THREE.InstancedMesh>(null);
-  const items = useMemo(() => {
+  const tiers = useRef<THREE.InstancedMesh[]>([]);
+  const leafy = useRef<THREE.InstancedMesh>(null);
+
+  const { pines, rounds } = useMemo(() => {
     const r = rng(99);
-    const out: { x: number; y: number; z: number; s: number }[] = [];
+    const pines: { x: number; y: number; z: number; s: number }[] = [];
+    const rounds: { x: number; y: number; z: number; s: number }[] = [];
+    const target = lite ? 170 : 340;
     let guard = 0;
-    while (out.length < 230 && guard++ < 4000) {
-      const x = (r() - 0.5) * 200;
-      const z = 30 - r() * 240;
-      if (distToRoad(x, z) < 5) continue;
-      if (x > SEA_X - 3 && z < SEA_Z + 8) continue;
-      if (z < -34 && z > -88 && r() < 0.75) continue; // Kapadokya'da seyrek
-      if (x < -22 && x > -95 && z < -120 && z > -195) continue; // dağın içi
-      out.push({ x, y: groundHeight(x, z), z, s: 0.7 + r() * 0.9 });
+    while (pines.length + rounds.length < target && guard++ < 8000) {
+      const x = (r() - 0.5) * 220;
+      const z = 34 - r() * 250;
+      const d = distToRoad(x, z);
+      // kamera otobüsün ~13 birim arka-yanında: yol kenarını açık tut ki ağaç kadrajı kapatmasın
+      if (d < 10) continue;
+      // açılıştaki geniş kamera açısının önü (otobüsün sol-arkası) boş kalsın
+      if (z > 0 && x < 6 && d < 32) continue;
+      if (x > SEA_X - 6 && z < SEA_Z + 10) continue;
+      if (z < -30 && z > -92 && r() < 0.8) continue; // Kapadokya: seyrek
+      if (x < -18 && x > -110 && z < -116 && z > -210) continue; // dağ
+      if (x < -11 && x > -19 && z < 24 && z > -16) continue; // su kemerleri
+      // yol kenarında sıra ağaçlar daha sık
+      const near = d < 22 ? 0.9 : 0.6;
+      if (r() > near) continue;
+      const y = groundHeight(x, z);
+      const s = 0.7 + r() * 0.9;
+      if (z > -28 || r() < 0.35) rounds.push({ x, y, z, s });
+      else pines.push({ x, y, z, s });
     }
-    return out;
-  }, []);
+    return { pines, rounds };
+  }, [lite]);
 
   useLayoutEffect(() => {
-    const m = new THREE.Object3D();
-    items.forEach((t, i) => {
-      m.position.set(t.x, t.y + 0.5 * t.s, t.z);
-      m.scale.setScalar(t.s);
-      m.updateMatrix();
-      trunks.current!.setMatrixAt(i, m.matrix);
-      m.position.set(t.x, t.y + 2 * t.s, t.z);
-      m.updateMatrix();
-      crowns.current!.setMatrixAt(i, m.matrix);
+    const o = new THREE.Object3D();
+    const col = new THREE.Color();
+    const all = [...pines, ...rounds];
+    all.forEach((t, i) => {
+      o.rotation.set(0, i * 1.7, 0);
+      o.position.set(t.x, t.y + 0.55 * t.s, t.z);
+      o.scale.set(t.s, 1.1 * t.s, t.s);
+      o.updateMatrix();
+      trunks.current!.setMatrixAt(i, o.matrix);
     });
-    trunks.current!.instanceMatrix.needsUpdate = true;
-    crowns.current!.instanceMatrix.needsUpdate = true;
-  }, [items]);
+    pines.forEach((t, i) => {
+      [0, 1, 2].forEach((k) => {
+        const w = (1.25 - k * 0.3) * t.s;
+        o.position.set(t.x, t.y + (1.4 + k * 0.95) * t.s, t.z);
+        o.scale.set(w, 1.7 * t.s, w);
+        o.rotation.set(0, i + k, 0);
+        o.updateMatrix();
+        tiers.current[k].setMatrixAt(i, o.matrix);
+        tiers.current[k].setColorAt(i, col.setHSL(0.31 + (i % 7) * 0.006, 0.45, 0.22 + k * 0.03 + (i % 4) * 0.012));
+      });
+    });
+    rounds.forEach((t, i) => {
+      o.position.set(t.x, t.y + 1.75 * t.s, t.z);
+      o.scale.set(1.05 * t.s, 1.0 * t.s, 1.05 * t.s);
+      o.rotation.set(0, i, 0);
+      o.updateMatrix();
+      leafy.current!.setMatrixAt(i, o.matrix);
+      leafy.current!.setColorAt(i, col.setHSL(0.22 + (i % 9) * 0.01, 0.42, 0.3 + (i % 5) * 0.025));
+    });
+    for (const m of [trunks.current!, leafy.current!, ...tiers.current]) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+  }, [pines, rounds]);
 
   return (
     <group>
-      <instancedMesh ref={trunks} args={[undefined, undefined, items.length]} castShadow>
-        <cylinderGeometry args={[0.15, 0.2, 1, 5]} />
-        <meshStandardMaterial color="#6b4a2f" />
+      <instancedMesh ref={trunks} args={[trunkGeo, undefined, pines.length + rounds.length]} castShadow>
+        <meshStandardMaterial color="#5e4130" roughness={1} />
       </instancedMesh>
-      <instancedMesh ref={crowns} args={[undefined, undefined, items.length]} castShadow>
-        <coneGeometry args={[1.1, 2.8, 6]} />
-        <meshStandardMaterial color="#3f7a3a" roughness={0.9} flatShading />
+      {[0, 1, 2].map((k) => (
+        <instancedMesh
+          key={k}
+          ref={(m) => {
+            if (m) tiers.current[k] = m;
+          }}
+          args={[pineGeo, undefined, pines.length]} castShadow receiveShadow>
+          <meshStandardMaterial roughness={0.9} />
+        </instancedMesh>
+      ))}
+      <instancedMesh ref={leafy} args={[leafyGeo, undefined, rounds.length]} castShadow receiveShadow>
+        <meshStandardMaterial roughness={0.9} />
       </instancedMesh>
     </group>
   );
 }
 
 function Sea() {
-  const mat = useRef<THREE.MeshStandardMaterial>(null);
+  const normal = useMemo(() => waterNormalTexture(), []);
+  const water = useRef<THREE.MeshPhysicalMaterial>(null);
   const boat = useRef<THREE.Group>(null);
-  useFrame((state) => {
+  useFrame((state, dt) => {
     const t = state.clock.elapsedTime;
+    const nm = water.current?.normalMap;
+    if (nm) {
+      nm.offset.x += dt * 0.012;
+      nm.offset.y += dt * 0.008;
+    }
     if (boat.current) {
-      boat.current.position.y = -0.35 + Math.sin(t * 1.4) * 0.12;
-      boat.current.rotation.z = Math.sin(t * 1.1) * 0.06;
-      boat.current.position.x = 40 + Math.sin(t * 0.08) * 6;
+      boat.current.position.y = -0.95 + Math.sin(t * 1.4) * 0.1;
+      boat.current.rotation.z = Math.sin(t * 1.1) * 0.05;
+      boat.current.position.x = 44 + Math.sin(t * 0.07) * 8;
     }
   });
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[SEA_X + 60, -0.45, SEA_Z - 60]}>
-        <planeGeometry args={[120, 120]} />
-        <meshStandardMaterial ref={mat} color="#2b8fc4" roughness={0.25} metalness={0.2} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[SEA_X + 80, -0.9, SEA_Z - 80]}>
+        <planeGeometry args={[180, 180]} />
+        <meshPhysicalMaterial ref={water} color="#1f7fb0" roughness={0.12} metalness={0.15} normalMap={normal} normalScale={new THREE.Vector2(0.35, 0.35)} clearcoat={1} clearcoatRoughness={0.2} />
       </mesh>
       {/* deniz feneri */}
-      <group position={[SEA_X + 3, 0, SEA_Z - 30]}>
-        <mesh position={[0, 3, 0]} castShadow>
-          <cylinderGeometry args={[0.6, 0.9, 6, 12]} />
-          <meshStandardMaterial color="#ffffff" />
+      <group position={[SEA_X + 2, groundHeight(SEA_X - 1, SEA_Z - 30), SEA_Z - 30]}>
+        <mesh position={[0, 3.2, 0]} castShadow>
+          <cylinderGeometry args={[0.55, 0.85, 6.4, 20]} />
+          <meshStandardMaterial color="#ffffff" roughness={0.5} />
         </mesh>
-        <mesh position={[0, 2.2, 0]}>
-          <cylinderGeometry args={[0.72, 0.78, 0.8, 12]} />
-          <meshStandardMaterial color="#e10600" />
+        {[1.6, 4.2].map((y) => (
+          <mesh key={y} position={[0, y, 0]}>
+            <cylinderGeometry args={[0.7, 0.76, 0.9, 20]} />
+            <meshStandardMaterial color="#d40500" roughness={0.5} />
+          </mesh>
+        ))}
+        <mesh position={[0, 6.8, 0]}>
+          <cylinderGeometry args={[0.5, 0.5, 0.7, 12]} />
+          <meshStandardMaterial color="#fff3b0" emissive="#ffd860" emissiveIntensity={2} />
         </mesh>
-        <mesh position={[0, 4.4, 0]}>
-          <cylinderGeometry args={[0.66, 0.66, 0.8, 12]} />
-          <meshStandardMaterial color="#e10600" />
-        </mesh>
-        <mesh position={[0, 6.4, 0]}>
-          <sphereGeometry args={[0.5, 12, 8]} />
-          <meshStandardMaterial color="#fff3b0" emissive="#ffd860" emissiveIntensity={1.5} />
+        <mesh position={[0, 7.4, 0]}>
+          <coneGeometry args={[0.7, 0.6, 12]} />
+          <meshStandardMaterial color="#2a2a2a" />
         </mesh>
       </group>
       {/* yelkenli */}
-      <group ref={boat} position={[40, -0.35, SEA_Z - 36]} rotation={[0, 0.6, 0]}>
+      <group ref={boat} position={[44, -0.95, SEA_Z - 40]} rotation={[0, 0.6, 0]}>
         <mesh castShadow>
-          <boxGeometry args={[1.4, 0.6, 4]} />
-          <meshStandardMaterial color="#ffffff" />
+          <boxGeometry args={[1.4, 0.55, 4.2]} />
+          <meshStandardMaterial color="#ffffff" roughness={0.4} />
         </mesh>
-        <mesh position={[0, 2.4, 0.2]} castShadow>
-          <coneGeometry args={[1.4, 4, 3]} />
-          <meshStandardMaterial color="#fff6e8" flatShading />
+        <mesh position={[0, 2.6, 0.1]}>
+          <cylinderGeometry args={[0.04, 0.04, 4.6, 6]} />
+          <meshStandardMaterial color="#888" />
+        </mesh>
+        <mesh position={[0, 2.5, 0.75]} rotation={[0, Math.PI / 2, 0]} castShadow>
+          <coneGeometry args={[1.3, 4, 3, 1, false]} />
+          <meshStandardMaterial color="#fffaf0" roughness={0.7} side={THREE.DoubleSide} />
         </mesh>
       </group>
     </group>
   );
 }
 
-function Clouds() {
+const puffGeo = new THREE.IcosahedronGeometry(1, 2);
+
+function Clouds({ lite }: { lite: boolean }) {
   const g = useRef<THREE.Group>(null);
+  const mat = useMemo(() => new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, transparent: true, opacity: 0.92, emissive: "#fff4ea", emissiveIntensity: 0.25 }), []);
   const items = useMemo(() => {
     const r = rng(5);
-    return Array.from({ length: 12 }).map(() => ({
-      x: (r() - 0.5) * 160,
-      y: 26 + r() * 14,
-      z: 10 - r() * 220,
-      s: 1.5 + r() * 2,
+    return Array.from({ length: lite ? 8 : 14 }).map(() => ({
+      x: (r() - 0.5) * 180,
+      y: 30 + r() * 16,
+      z: 10 - r() * 230,
+      s: 1.6 + r() * 2.2,
+      puffs: Array.from({ length: 5 }).map(() => [(r() - 0.5) * 4.5, (r() - 0.5) * 1.2, (r() - 0.5) * 2, 1 + r() * 1.2] as const),
     }));
-  }, []);
+  }, [lite]);
   useFrame((_, dt) => {
-    g.current?.children.forEach((c) => {
-      c.position.x += dt * 0.8;
-      if (c.position.x > 90) c.position.x = -90;
-    });
+    const kids = g.current?.children;
+    if (!kids) return;
+    for (const c of kids) {
+      c.position.x += dt * 0.7;
+      if (c.position.x > 100) c.position.x = -100;
+    }
   });
   return (
     <group ref={g}>
       {items.map((c, i) => (
-        <group key={i} position={[c.x, c.y, c.z]} scale={c.s}>
-          {[[0, 0, 0, 2], [1.8, -0.3, 0.4, 1.5], [-1.7, -0.4, -0.2, 1.4], [0.6, 0.7, -0.5, 1.3]].map(([x, y, z, r], j) => (
-            <mesh key={j} position={[x, y, z]}>
-              <icosahedronGeometry args={[r, 1]} />
-              <meshStandardMaterial color="#ffffff" roughness={1} flatShading transparent opacity={0.95} />
-            </mesh>
+        <group key={i} position={[c.x, c.y, c.z]} scale={[c.s * 1.4, c.s * 0.7, c.s]}>
+          {c.puffs.map(([x, y, z, r], j) => (
+            <mesh key={j} geometry={puffGeo} material={mat} position={[x, y, z]} scale={r} />
           ))}
         </group>
       ))}
@@ -426,18 +597,18 @@ function Clouds() {
   );
 }
 
-export function World() {
+export function World({ lite }: { lite: boolean }) {
   return (
     <group>
-      <Ground />
+      <Ground lite={lite} />
       <Road />
       <Aqueduct />
-      <FairyChimneys />
-      <Balloons />
-      <Erciyes />
-      <Trees />
+      <FairyChimneys lite={lite} />
+      <Balloons lite={lite} />
+      <Erciyes lite={lite} />
+      <Trees lite={lite} />
       <Sea />
-      <Clouds />
+      <Clouds lite={lite} />
     </group>
   );
 }
