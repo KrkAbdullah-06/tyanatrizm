@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 /**
- * Açılış ekranı: CSS 3D ile dönen Tyana otobüsü + yüklenme çubuğu.
+ * Açılış ekranı: gün batımı renklerinde logo, akan yol çizgisi ve yüklenme çubuğu.
  * Anasayfada 3D sahne ilk kareyi çizince, diğer sayfalarda sayfa yüklenince kapanır.
  * JS çalışmasa bile CSS ile 9 sn sonra kendiliğinden kaybolur (asla takılı kalmaz).
  */
@@ -69,57 +69,25 @@ export function Preloader() {
       aria-hidden={done}
       role="status"
       aria-label="Sayfa yükleniyor"
-      className={`preloader fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_top,#fde3c4_0%,#f5c896_45%,#e7a46d_100%)] transition-[opacity,transform] duration-700 ease-out ${
+      className={`preloader fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden bg-[linear-gradient(180deg,#5d6f93_0%,#c99b86_55%,#e7b48e_78%,#9b7a52_100%)] transition-[opacity,transform] duration-700 ease-out ${
         done ? "pointer-events-none -translate-y-full opacity-0" : ""
       }`}
     >
-      {/* uzakta dağ silueti */}
-      <svg className="absolute inset-x-0 bottom-0 h-1/2 w-full text-[#c97b4a]/40" viewBox="0 0 400 100" preserveAspectRatio="none" aria-hidden>
-        <path d="M0 100 L0 70 L60 45 L95 60 L150 20 L175 30 L200 12 L235 40 L290 35 L340 55 L400 40 L400 100Z" fill="currentColor" />
-      </svg>
+      {/* ufukta güneş parıltısı */}
+      <div className="absolute inset-x-0 top-[48%] h-40 -translate-y-1/2 bg-[radial-gradient(ellipse_at_center,rgba(255,224,170,0.75),transparent_65%)]" />
 
-      <div className="relative" style={{ perspective: "900px" }}>
-        {/* dönen sahne: yol + otobüs */}
-        <div className="pl-scene">
-          <div className="pl-road" />
-          <div className="pl-bus">
-            <div className="pl-face pl-left">
-              <span className="pl-windows" />
-              <span className="pl-logo">TYANA</span>
-              <span className="pl-stripe" />
-            </div>
-            <div className="pl-face pl-right">
-              <span className="pl-windows" />
-              <span className="pl-logo">TYANA</span>
-              <span className="pl-stripe" />
-            </div>
-            <div className="pl-face pl-front">
-              <span className="pl-wind" />
-              <span className="pl-lamp pl-l" />
-              <span className="pl-lamp pl-r" />
-            </div>
-            <div className="pl-face pl-back">
-              <span className="pl-tail pl-l" />
-              <span className="pl-tail pl-r" />
-            </div>
-            <div className="pl-face pl-top" />
-            {[0, 1, 2, 3].map((i) => (
-              <span key={i} className={`pl-wheel pl-w${i}`} />
-            ))}
-          </div>
+      <div className="relative flex flex-col items-center">
+        <div className="pl-shine relative rounded-2xl bg-white/90 px-6 py-4 shadow-2xl shadow-black/20 backdrop-blur">
+          {/* eslint-disable-next-line @next/next/no-img-element -- açılış ekranı: optimizasyon beklemeden hemen görünsün */}
+          <img src="/images/logo.webp" alt="Niğde Tyana Turizm" width={640} height={248} className="h-14 w-auto sm:h-16" />
         </div>
+        <div className="pl-road mt-6" aria-hidden />
+        <p className="mt-4 text-xs font-semibold uppercase tracking-[0.35em] text-white/90">Yolculuk hazırlanıyor</p>
+        <div className="mt-4 h-1 w-56 overflow-hidden rounded-full bg-white/30">
+          <div className="h-full rounded-full bg-white transition-[width] duration-300" style={{ width: `${pct}%` }} />
+        </div>
+        <p className="mt-2 font-display text-sm font-bold tabular-nums text-white/80">%{pct}</p>
       </div>
-
-      <p className="relative mt-32 font-display text-2xl font-extrabold tracking-[0.3em] text-[#e10600] drop-shadow-sm">
-        TYANA
-      </p>
-      <p className="relative mt-1 text-xs font-semibold uppercase tracking-[0.35em] text-ink-900/70">
-        Yolculuk hazırlanıyor
-      </p>
-      <div className="relative mt-5 h-1.5 w-56 overflow-hidden rounded-full bg-white/50">
-        <div className="h-full rounded-full bg-[#e10600] transition-[width] duration-300" style={{ width: `${pct}%` }} />
-      </div>
-      <p className="relative mt-2 font-display text-sm font-bold tabular-nums text-ink-900/70">%{pct}</p>
     </div>
   );
 }

@@ -45,7 +45,7 @@ export function Header() {
             <Link
               key={item.href}
               href={item.href}
-              className={`rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
+              className={`rounded-full px-3 py-2 text-sm font-semibold transition-colors xl:px-4 ${
                 isActive(item.href)
                   ? "bg-brand-600 text-white"
                   : "text-ink-800 hover:bg-ink-900/5 hover:text-brand-600"

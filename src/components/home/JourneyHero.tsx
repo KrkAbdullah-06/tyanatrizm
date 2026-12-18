@@ -10,7 +10,7 @@ import { smoothScrollTo } from "@/components/layout/SmoothScroll";
 
 const JourneyScene = dynamic(() => import("@/components/3d/JourneyScene").then((m) => m.JourneyScene), {
   ssr: false,
-  loading: () => <div className="absolute inset-0 bg-gradient-to-b from-[#f9c99a] via-[#f7d9b9] to-[#9fc078]" />,
+  loading: () => <div className="absolute inset-0 bg-gradient-to-b from-[#7f93b8] via-[#e7b48e] to-[#a88a5c]" />,
 });
 
 // kaydırma ilerlemesine göre yolculuk durakları
